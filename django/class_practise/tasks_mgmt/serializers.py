@@ -30,10 +30,7 @@ def _validate_bcrypt_password_length(password):
 #         instance.save()
 #         return instance
 
-class TaskSerializer(serializers.ModelSerializer):
-    class Meta:
-        model = Task
-        fields = "__all__"
+
 
 class UserSerializer(serializers.ModelSerializer):
     password = serializers.CharField(write_only=True)
@@ -46,13 +43,9 @@ class UserSerializer(serializers.ModelSerializer):
         return _validate_bcrypt_password_length(password)
 
     def create(self, validated_data):
-        # validated_data["password"] = BcryptPasswordUtil.hash_password(
-        #     validated_data["password"]
-        # )
-        # return super().create(validated_data)
-        password = self.validate_password.pop("password")
+        password = validated_data.pop("password", None)
         user = User(**validated_data)
-        if password:
+        if password is not None:
             user.set_password(password)
         user.save()
         return user
@@ -68,6 +61,21 @@ class UserSerializer(serializers.ModelSerializer):
             instance.save(update_fields=["password"])
         return instance
 
+class TaskSerializer(serializers.ModelSerializer):
+    user = UserSerializer(read_only=True)
+
+    class Meta:  # Meta class is used to provide additional information about the serializer.
+        model = Task  # The model that the serializer is associated with.
+        fields = ["id", "title", "description", "completed", "created_at", "updated_at", "user"]  # The fields that will be serialized.
+        read_only_fields = ["id", "created_at", "updated_at"]
+
+    @override
+    def create(self, validated_data: dict):
+        request = self.context.get("request")
+        validated_data["user"] = request.user
+        return super().create(validated_data)
+
+
 class TaskUserSerializer(serializers.ModelSerializer):
     class Meta:
         model = Task
@@ -81,6 +89,3 @@ class AllTaskUserSerializer(serializers.Serializer):
 class LoginSerializer(serializers.Serializer):
     email = serializers.EmailField()
     password = serializers.CharField()
-
-    def validate_password(self, password):
-        return _validate_bcrypt_password_length(password)

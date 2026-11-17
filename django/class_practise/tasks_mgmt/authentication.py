@@ -1,19 +1,19 @@
 from rest_framework.exceptions import AuthenticationFailed
 from rest_framework_simplejwt.authentication import JWTAuthentication
 from rest_framework_simplejwt.settings import api_settings
-from rest_framework_simplejwt.tokens import AccessToken
+from rest_framework_simplejwt.tokens import AccessToken, RefreshToken
 
 from .models import User
 
 
-def create_access_token(user: User) -> AccessToken:
+def create_access_token(user: User) -> RefreshToken:
     user_id_claim = api_settings.USER_ID_CLAIM
     user_id_field = api_settings.USER_ID_FIELD
     if not isinstance(user_id_claim, str) or not isinstance(user_id_field, str):
         raise RuntimeError("SIMPLE_JWT user ID settings must be strings")
 
     user_id = getattr(user, user_id_field)
-    token = AccessToken()
+    token = RefreshToken()
     token[user_id_claim] = user_id if isinstance(user_id, int) else str(user_id)
     return token
 

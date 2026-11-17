@@ -41,7 +41,8 @@ INSTALLED_APPS = [
     'rest_framework',
     'django_filters',
     'tasks_mgmt',
-    'rest_framework_simplejwt'
+    'rest_framework_simplejwt',
+    'rest_framework_simplejwt.token_blacklist',
 ]
 
 
@@ -142,12 +143,19 @@ REST_FRAMEWORK = {
     'DEFAULT_AUTHENTICATION_CLASSES': [
         'tasks_mgmt.authentication.TaskUserJWTAuthentication',
     ],
+    # Require login everywhere unless a view explicitly opts out with AllowAny.
+    'DEFAULT_PERMISSION_CLASSES': [
+        'rest_framework.permissions.IsAuthenticated',
+    ],
 }
 
 SIMPLE_JWT = {
-    "ACCESS_TOKEN_LIFETIME": timedelta(minutes=30), # Lifetime of acces token
+    "ACCESS_TOKEN_LIFETIME": timedelta(minutes=2), # Lifetime of acces token
     "AUTH_HEADER_TYPES": ("Bearer",), # Type of the authentication header
-    "SIGNING_KEY" : "MY_DJANGO_APPLICATION_SECRET_KEY" # Signing key for the JWT
+    "SIGNING_KEY" : "MY_DJANGO_APPLICATION_SECRET_KEY", # Signing key for the JWT
+    "REFRESH_TOKEN_LIFETIME": timedelta(days=7),
+    "ROTATE_REFRESH_TOKENS": True,
+    "BLACKLIST_AFTER_ROTATION": True,
 }
 
 AUTH_USER_MODEL = "tasks_mgmt.User"

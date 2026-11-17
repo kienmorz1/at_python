@@ -1,8 +1,9 @@
 from django.shortcuts import render
 from django_filters.rest_framework import DjangoFilterBackend
 from rest_framework.response import Response
+from django.contrib.auth import authenticate
 from rest_framework.views import APIView
-from rest_framework.decorators import api_view, action
+from rest_framework.decorators import api_view, action, permission_classes
 from rest_framework.filters import OrderingFilter, SearchFilter
 from rest_framework.viewsets import ViewSet, ModelViewSet
 from .filters import TaskFilter
@@ -21,6 +22,7 @@ TASK_FILE_NAME="tasks_mgmt/files/task.json"
 ## This decorator converts add_numbers() as view
 
 @api_view()
+@permission_classes([AllowAny])  # public demo endpoint
 def add_numbers(request):
     try:
         a = int(request.query_params["a"])
@@ -33,8 +35,9 @@ def add_numbers(request):
 
 
 @api_view(["GET"])
+@permission_classes([IsAuthenticated])
 def tasks_with_filter(request):
-    tasks = Task.objects.all()
+    tasks = Task.objects.filter(user=request.user)  # only the logged-in user's tasks
 
     title = request.query_params.get("title")
     if title:
@@ -201,54 +204,78 @@ class UserViewSet(ModelViewSet):
             permission_classes = [IsAuthenticated]
         return [permission() for permission in permission_classes]
 
-    @action(detail=True, methods=["GET"], url_path="tasks")
-    def get_tasks_of_a_user(self,request, pk=None):
-        user = self.get_object()
-        if len(user.tasks_details.all()) > 0:
-            serializer = AllTaskUserSerializer({
-                "user": user,
-                "task_list": user.tasks_details.all(),
-            })
+    def get_queryset(self):
+        # Staff can see/manage everyone; regular users only their own account.
+        if self.request.user.is_staff:
+            return User.objects.all()
+        return User.objects.filter(pk=self.request.user.pk)
+
+    @action(detail=False, methods=["GET"], url_path="tasks")
+    def get_tasks_of_a_user(self, request):
+        tasks = Task.objects.filter(user=request.user)
+        # tasks is a list
+        # tasks[0] or tasks.first() is the first task in the list
+        if tasks.count() > 0:
+            user = tasks.first().user
+            serializer = AllTaskUserSerializer({"user": user, "task_list": tasks})
             return Response(serializer.data)
         else:
             return Response(
-                {"error":"No Tasks Found"},status=404
+                {"error": "No tasks found"}, status=404
             )
         
 
 
 class TaskViewSet(ModelViewSet):
-    queryset = Task.objects.all()
+    # No class-level queryset: get_queryset() scopes every action to request.user,
+    # so other users' tasks 404 on retrieve/update/delete.
     serializer_class = TaskSerializer
     pagination_class = TaskPagination
     filter_backends = [DjangoFilterBackend, OrderingFilter]
+    permission_classes = [IsAuthenticated]
     filterset_class = TaskFilter
     ordering_fields = ['created_at']
     ordering = ['-created_at']
+
+    def get_queryset(self):  # only the logged-in user's tasks
+        return Task.objects.filter(user=self.request.user)
+
+    def perform_create(self, serializer):
+        serializer.save(user=self.request.user)
     
-    @action(detail=False, methods=["GET"],url_path="completed")
-    def get_only_completed_tasks(self,request):
-        tasks = Task.objects.filter(completed=True)
-        serializer = TaskSerializer(tasks, many=True)
+    @action(detail=False, methods=["GET"], url_path="completed")
+    # detail=False means that the action is not associated with a specific task.
+    # detail=True means that the action is associated with a specific task.
+    def get_only_completed_tasks(self, request):
+        tasks = self.get_queryset().filter(completed=True)
+        serializer = self.get_serializer(tasks, many=True)
         return Response(serializer.data)
+
+    @action(detail=True, methods=["GET"], url_path="specific")
+    def get_a_specific_task(self, request, pk=None):
+        task = self.get_object()  # 404 if not yours
+        return Response(self.get_serializer(task).data)
 
 
 class LoginViewSet(APIView):
+    permission_classes = [AllowAny]  # must stay public: this is how you get a token
+
     def post(self, request):
         serializer = LoginSerializer(data=request.data)
         if not serializer.is_valid():
             return Response(serializer.errors, status=400)
         email = serializer.validated_data['email']
         password = serializer.validated_data['password']
-        user = User.objects.filter(email=email).first()
+        user = authenticate(request, email=email, password=password)
         if not user:
-            return Response({'error':'User Not Found'},status=400)
-        if not user.is_active:
-            return Response({'error':'User is inactive'},status=401)
-        if not BcryptPasswordUtil.verify_password(password=password,hashed_password=user.password):
-            return Response({'error':'Invalid password'},status=400)
+            return Response(
+                {"error": "Invalid credentials"}, status=400
+            )
         access_token = create_access_token(user)
-        return Response({'token': str(access_token)},status=200)
+        return Response({'refresh':str(access_token),
+                         'token': str(access_token.access_token)
+                        },status=200
+        )
 
 class ProtectedView(APIView):
     permission_classes = [IsAuthenticated]
