@@ -44,6 +44,8 @@ INSTALLED_APPS = [
     'users',
     'authentication',
     'wallets',
+    'bank_account',
+    'transactions',
 ]
 
 MIDDLEWARE = [
