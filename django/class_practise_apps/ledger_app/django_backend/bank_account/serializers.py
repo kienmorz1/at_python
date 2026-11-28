@@ -23,7 +23,8 @@ class BankAccountSerializer(serializers.ModelSerializer):
         # unique (user, account_number): user is not a serializer field, so check it here
         user = self.context["request"].user
         number = attrs.get("account_number", getattr(self.instance, "account_number", None))
-        qs = BankAccount.objects.filter(user=user, account_number=number)
+        ifsc_code = attrs.get("ifsc_code",getattr(self.instance,"ifsc_code", None))
+        qs = BankAccount.objects.filter(user=user, account_number=number, ifsc_code=ifsc_code)
         if self.instance:
             qs = qs.exclude(pk=self.instance.pk)
         if qs.exists():

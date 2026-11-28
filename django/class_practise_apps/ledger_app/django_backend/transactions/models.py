@@ -30,6 +30,16 @@ class Transaction(models.Model):
             models.CheckConstraint(
                 condition=~Q(sender_wallet=F("receiver_wallet")), name="txn_sender_not_receiver"
             ),
+            # failure_reason is set if and only if the transaction failed
+            models.CheckConstraint(
+                condition=(Q(status="failed", failure_reason__isnull=False) | (~Q(status="failed") & Q(failure_reason__isnull=True))),
+                name="txn_failure_reason_only_when_failed",
+            ),
+            # a pending transaction is not completed; success/failed ones are
+            models.CheckConstraint(
+                condition=(Q(status="pending", completed_at__isnull=True) | (~Q(status="pending") & Q(completed_at__isnull=False))),
+                name="txn_completed_at_matches_status",
+            ),
             models.UniqueConstraint(
                 fields=["sender_wallet", "idempotency_key"], name="txn_unique_idempotency_key_per_sender"
             ),
