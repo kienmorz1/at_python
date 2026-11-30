@@ -1,16 +1,20 @@
-from rest_framework import viewsets
+from rest_framework import mixins, viewsets
 from rest_framework.permissions import IsAuthenticated
 
 from .models import BankAccount
 from .serializers import BankAccountSerializer
 
 
-class BankAccountViewSet(viewsets.ModelViewSet):
+class BankAccountViewSet(
+    mixins.CreateModelMixin,
+    mixins.RetrieveModelMixin,
+    viewsets.GenericViewSet,
+):
     """
-    Full CRUD on the logged-in user's own bank accounts.
+    Create and retrieve the logged-in user's own bank accounts.
 
-    GET/POST             /api/bank-accounts/
-    GET/PUT/PATCH/DELETE /api/bank-accounts/{id}/
+    POST /api/bank-accounts/
+    GET  /api/bank-accounts/{id}/
     """
 
     serializer_class = BankAccountSerializer

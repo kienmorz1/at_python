@@ -1,12 +1,9 @@
-from django.db import IntegrityError, transaction
 from django.db.models import Q
-from django.utils import timezone
-from rest_framework import mixins, status, viewsets
+from rest_framework import mixins, serializers, status, viewsets
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
-from wallets.models import Wallet
-
+from . import services
 from .models import Transaction
 from .serializers import CreateTransactionSerializer, TransactionListSerializer, TransactionSerializer
 
@@ -20,8 +17,8 @@ class TransactionViewSet(
     """
     Transactions are an immutable ledger, so there is no update or delete.
 
-    POST /api/transactions/            transfer money to another wallet
-    GET  /api/transactions/            own sent + received (admins: all)
+    POST /api/transactions/            wallet transfer, or add money to / send money to a bank account
+    GET  /api/transactions/            own sent + received (admins: all); ?status= ?transaction_type=
     GET  /api/transactions/{txn_id}/
     """
 
@@ -33,9 +30,10 @@ class TransactionViewSet(
         user = self.request.user
         if not user.is_staff:
             qs = qs.filter(Q(sender_wallet__user=user) | Q(receiver_wallet__user=user))
-        status_filter = self.request.query_params.get("status")
-        if status_filter:
-            qs = qs.filter(status=status_filter)
+        for param in ("status", "transaction_type"):
+            value = self.request.query_params.get(param)
+            if value:
+                qs = qs.filter(**{param: value})
         return qs
 
     def get_serializer_class(self):
@@ -49,62 +47,22 @@ class TransactionViewSet(
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
 
-        sender_wallet = request.user.wallet  # the sender is always the logged-in user
-        receiver_wallet = data["receiver_wallet"]
-        amount = data["amount"]
-        idempotency_key = data["idempotency_key"]
-        context = self.get_serializer_context()
-
-        # Retried request with the same idempotency key: return the original, move nothing.
-        if idempotency_key:
-            existing = Transaction.objects.filter(sender_wallet=sender_wallet, idempotency_key=idempotency_key).first()
-            if existing:
-                return self.respond(existing, context, created=False)
+        transaction_type = data["transaction_type"]
+        sender_wallet = data.get("sender_wallet")
+        if transaction_type == Transaction.Type.WALLET:
+            sender_wallet = request.user.wallet  # a wallet transfer always sends from the logged-in user's wallet
 
         try:
-            with transaction.atomic():
-                # Lock both wallets first, in a fixed (id) order, on EVERY path (success or failure).
-                # Inserting the Transaction row without these locks lets Postgres' foreign-key
-                # checks take wallet locks in a different order and deadlock.
-                locked = {
-                    w.pk: w
-                    for w in Wallet.objects.select_for_update()
-                    .filter(pk__in=[sender_wallet.pk, receiver_wallet.pk])
-                    .order_by("pk")
-                }
-                sender, receiver = locked[sender_wallet.pk], locked[receiver_wallet.pk]
+            txn = services.transfer(
+                transaction_type=transaction_type,
+                sender_wallet=sender_wallet,
+                receiver_wallet=data.get("receiver_wallet"),
+                bank_account=data.get("bank_account"),
+                amount=data["amount"],
+                remarks=data["remarks"],
+            )
+        except services.InsufficientFunds:
+            raise serializers.ValidationError({"amount": "Insufficient funds."})
 
-                txn = Transaction(
-                    sender_wallet=sender_wallet,
-                    receiver_wallet=receiver_wallet,
-                    amount=amount,
-                    remarks=data["remarks"],
-                    idempotency_key=idempotency_key,
-                    completed_at=timezone.now(),
-                )
-
-                if sender.balance < amount:
-                    txn.status = Transaction.Status.FAILED
-                    txn.failure_reason = "Insufficient funds."
-                else:
-                    sender.balance -= amount
-                    receiver.balance += amount
-                    sender.save(update_fields=["balance", "updated_at"])
-                    receiver.save(update_fields=["balance", "updated_at"])
-                    txn.status = Transaction.Status.SUCCESS
-                txn.save()
-        except IntegrityError:
-            # A parallel request with the same idempotency key won the race.
-            existing = Transaction.objects.filter(sender_wallet=sender_wallet, idempotency_key=idempotency_key).first()
-            if existing:
-                return self.respond(existing, context, created=False)
-            raise
-
-        return self.respond(txn, context, created=True)
-
-    @staticmethod
-    def respond(txn, context, created):
-        body = TransactionSerializer(txn, context=context).data
-        if txn.status == Transaction.Status.FAILED:
-            return Response(body, status=status.HTTP_400_BAD_REQUEST)
-        return Response(body, status=status.HTTP_201_CREATED if created else status.HTTP_200_OK)
+        body = TransactionSerializer(txn, context=self.get_serializer_context()).data
+        return Response(body, status=status.HTTP_201_CREATED)

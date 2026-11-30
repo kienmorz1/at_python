@@ -36,3 +36,39 @@ class BankAccount(models.Model):
 
     def __str__(self):
         return f"{self.bank_name} - {self.account_number}"
+
+
+class BankTransaction(models.Model):
+    """The bank account's own record of money moving between it and a wallet.
+
+    Every row here has a matching row in transactions.Transaction (same txn_id), created in the
+    same database transaction by transactions.services.
+    """
+
+    class Direction(models.TextChoices):
+        DEPOSIT = "deposit", "Deposit (bank to wallet)"
+        WITHDRAWAL = "withdrawal", "Withdrawal (wallet to bank)"
+
+    class Status(models.TextChoices):
+        COMPLETED = "completed", "Completed"
+        # FAILED = "failed", "Failed"
+
+    txn_id = models.UUIDField(unique=True, editable=False)  # same value as transaction.txn_id
+    transaction = models.OneToOneField(
+        "transactions.Transaction", on_delete=models.PROTECT, related_name="bank_transaction"
+    )
+    bank_account = models.ForeignKey(BankAccount, on_delete=models.PROTECT, related_name="bank_transactions")
+    direction = models.CharField(max_length=10, choices=Direction.choices)
+    amount = models.DecimalField(max_digits=14, decimal_places=2)
+    status = models.CharField(max_length=10, choices=Status.choices, default=Status.COMPLETED)
+    remarks = models.CharField(max_length=255, null=True, blank=True, default=None)
+    created_at = models.DateTimeField(auto_now_add=True)
+    completed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(condition=models.Q(amount__gt=0), name="bank_txn_amount_positive"),
+        ]
+
+    def __str__(self):
+        return f"{self.txn_id} {self.direction} {self.amount}"

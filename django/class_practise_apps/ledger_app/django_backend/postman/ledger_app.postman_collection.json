@@ -722,7 +722,7 @@
       "name": "Transactions",
       "item": [
         {
-          "name": "Create Transaction (transfer)",
+          "name": "Create Transaction (wallet transfer)",
           "request": {
             "method": "POST",
             "header": [
@@ -742,14 +742,14 @@
             },
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"receiver_wallet\": \"{{receiver_wallet_id}}\",\n  \"amount\": \"10.00\",\n  \"remarks\": \"Test transfer\",\n  \"idempotency_key\": \"{{$guid}}\"\n}",
+              "raw": "{\n  \"transaction_type\": \"wallet\",\n  \"receiver_wallet\": \"{{receiver_wallet_id}}\",\n  \"amount\": \"10.00\",\n  \"remarks\": \"Test transfer\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
                 }
               }
             },
-            "description": "Sender is always your own wallet. Set receiver_wallet_id in the environment first. Insufficient funds returns 400 with status=failed. Reusing an idempotency_key returns the original transaction instead of transferring again."
+            "description": "transaction_type \"wallet\" (the default). Sender is always your own wallet. Set receiver_wallet_id in the environment first. Insufficient funds returns 400 and nothing is recorded."
           },
           "event": [
             {
@@ -763,6 +763,94 @@
               }
             }
           ]
+        },
+        {
+          "name": "Add money to wallet from bank account",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const t = pm.response.json();",
+                  "if (t.txn_id) pm.environment.set(\"txn_id\", t.txn_id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"transaction_type\": \"bank\",\n  \"receiver_wallet\": \"{{wallet_id}}\",\n  \"bank_account\": \"{{bank_account_id}}\",\n  \"amount\": \"100.00\",\n  \"remarks\": \"Top up\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_url}}/transactions/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "transactions",
+                ""
+              ]
+            },
+            "description": "Bank -> wallet. Send ONLY receiver_wallet (your own wallet; run 'My Wallet' first) plus your bank_account. Creates a row in the transactions table and in the bank transactions table."
+          }
+        },
+        {
+          "name": "Send money to bank account",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const t = pm.response.json();",
+                  "if (t.txn_id) pm.environment.set(\"txn_id\", t.txn_id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"transaction_type\": \"bank\",\n  \"sender_wallet\": \"{{wallet_id}}\",\n  \"bank_account\": \"{{bank_account_id}}\",\n  \"amount\": \"40.00\",\n  \"remarks\": \"Withdraw\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{base_url}}/transactions/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "transactions",
+                ""
+              ]
+            },
+            "description": "Wallet -> bank. Send ONLY sender_wallet (your own wallet) plus your bank_account. Sending both sender_wallet and receiver_wallet is rejected. Insufficient funds returns 400."
+          }
         },
         {
           "name": "List Transactions",
